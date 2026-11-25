@@ -1,0 +1,17 @@
+---
+title: "BIOS 611 Project"
+author: "Camilla Fratta Cruz"
+date: "2026-11-25"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+
+d <- read_delim("~/work/source_data/incidents_metro.csv", delim=";")
+```
+
+```{r}
+
+```
