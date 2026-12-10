@@ -8,10 +8,385 @@ output: pdf_document
 ```{r setup, include=FALSE}
 knitr::opts_chunk$set(echo = TRUE)
 library(tidyverse)
-
-d <- read_delim("~/work/source_data/incidents_metro.csv", delim=";")
+library(zoo)
+library(stringr)
 ```
+
+```{r data-import}
+d <- read_delim("~/work/final_project/source_data/incidents_metro.csv", delim=";")
+
+#I double checked the time, and two things are fishy. First, the code for incident in minutes (categorical) isn't always accurate based on the start and end time of the incident. Secondly, there hours go until 29:00:00 which makes no sense. I looked at the original csv data and the ones with those hours have that weird ##:##:## format while other hours <23:59 are all ##:##. Because I can't explain those times, I removed all of them for the analysis.
+
+d <- d |>
+  filter(`Heure de l'incident` < hms::as_hms("23:59:00") & `Heure de reprise` < hms::as_hms("23:59:00"))
+
+d <- d |> mutate(`Length of incident` = difftime(`Heure de reprise`, `Heure de l'incident`, units='mins'))
+#  
+ # mutate(`Length of incident` = `Heure de reprise` - `Heure de l'incident`)
+
+d$`Mois calendrier` <- factor(d$`Mois calendrier`)
+levels(d$`Mois calendrier`) <- c('January', 'Febraury', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December')
+
+d$`Type d'incident` <- factor(d$`Type d'incident`)
+levels(d$`Type d'incident`) <- c('Station', 'Train')
+
+d <- d |>
+  mutate(
+    `Ligne - col`= case_when(
+      str_detect(str_to_upper(Ligne), "^STATION |^STAT\\.") ~ "Ligne 1",
+      str_detect(str_to_upper(Ligne), "^INTER\\.") ~ "Interstation / connection",
+      str_detect(str_to_upper(Ligne), "^ARRIERE-GARE") ~ "Rear station",
+      str_detect(str_to_upper(Ligne), "^GARAGE") ~ "Garage",
+      str_detect(str_to_upper(Ligne), "^ATELIER") ~ "Workshop",
+      str_detect(str_to_upper(Ligne), "^POSTE") ~ "Poste / technical equipment",
+      str_detect(str_to_upper(Ligne), "^CENTRE|^CFSPI") ~ "Center / service",
+      TRUE ~ "4-character codes"
+    )
+  )
+
+d <- d |>
+  mutate(
+    ligne_cor = case_when(
+      Ligne == "Ligne verte"  ~ "Ligne 1",
+      Ligne == "Ligne orange" ~ "Ligne 2",
+      Ligne == "Ligne jaune"  ~ "Ligne 4",
+      Ligne == "Ligne bleue"  ~ "Ligne 5",
+
+      Ligne %in% c("Ligne 4, 2, 1", "Ligne 2, 1, 4", "Ligne 4, 1, 2") ~ "Ligne 1, 2, 4",
+      Ligne == "Ligne 2, 1, 5" ~ "Ligne 1, 2, 5",
+      Ligne == "Ligne 4, 2"    ~ "Ligne 2, 4",
+      Ligne == "Ligne 4, 1"    ~ "Ligne 1, 4",
+      Ligne == "Ligne 2, 1"    ~ "Ligne 1, 2",
+      Ligne %in% c("Ligne 5, 2", "5, 2") ~ "Ligne 2, 5",
+      Ligne %in% c("Ligne 5, 1", "5, 1") ~ "Ligne 1, 5",
+
+      TRUE ~ Ligne
+    )
+  )
+
+d <- d |> mutate(`Month-Year` = as.yearmon(d$`Jour calendaire`))
+
+d <- d |>
+  mutate(
+    `Code de lieu - cat`= case_when(
+      str_detect(str_to_upper(`Code de lieu`), "^STATION |^STAT\\.") ~ "Station",
+      str_detect(str_to_upper(`Code de lieu`), "^INTER\\.") ~ "Interstation / connection",
+      str_detect(str_to_upper(`Code de lieu`), "^ARRIERE-GARE") ~ "Rear station",
+      str_detect(str_to_upper(`Code de lieu`), "^GARAGE") ~ "Garage",
+      str_detect(str_to_upper(`Code de lieu`), "^ATELIER") ~ "Workshop",
+      str_detect(str_to_upper(`Code de lieu`), "^POSTE") ~ "Poste / technical equipment",
+      str_detect(str_to_upper(`Code de lieu`), "^CENTRE|^CFSPI") ~ "Center / service",
+      TRUE ~ "4-character codes"
+    )
+  )
+
+write_csv(d, "derived_data/final_data_clean.csv")
+```
+
+# Intro to the data
+
+The data is a report of all the incidents in the Montreal Metro system from January 2019 to October 2026. Each incident is either a Station or Train incident, where, for Station, incident timing is from beginning to end of the incident while for Train, it's from beginning to end of delay for passengers, if any.
+
+# Data exploration
+
+```{r eda}
+ggplot(d, aes(x=`Type d'incident`)) + labs(title="Number of incidents by type") + geom_bar()
+
+ggplot(d, aes(x=`Année civile`)) + labs(title="Number of incidents by year") + geom_bar()
+
+# I like this one, make pretty
+ggplot(d, aes(x=`Mois calendrier`)) + labs(title="Number of incidents by month") + geom_bar()
+
+d |> group_by(`Type d'incident`, `Année civile`, `Incident en minutes`) |> tally() |> arrange(n)
+# Overall, we see that the most common incident time-frame is 02 minutes or less. Investigate
+
+d |> group_by(`Cause primaire`) |> tally() |> arrange(desc(n)) #Primary cause: 1 Autres, 2 Clientele
+
+d |> group_by(`Cause secondaire`) |> tally() |> arrange(desc(n)) #Secondary cuase: 1 Autres, 2 Méfait volontaire
+
+d |> group_by(`Cause primaire`, `Incident en minutes`) |> tally() |> arrange(desc(n))
+# I see that short "Other" and "Clientele" are the most common ones and the shortest ones.
+
+d |> filter(`Cause primaire` == "Autres") |> group_by(`Symptome`, `Incident en minutes`) |> tally() |> arrange(desc(n))
+# Within "Other", the original symptome for the incident is clientele/vandalism
+
+d |> filter(`Cause primaire` == "Clientèle") |> group_by(`Cause secondaire`, `Incident en minutes`) |> tally() |> arrange(desc(n))
+# Within "Clientele", Check what the secondary issues secondary cause is: Méfait volontaire (Intentional misconduct).
+
+#Now, I want to compare how these people issues fluctuate across the years/months--COVID dip?
+
+d |> filter(`Cause primaire` == "Autres") |> ggplot(aes(x=`Month-Year`)) + labs(title="Number of incidents tagged \"Other''") + geom_bar()
+
+d |> filter(`Cause primaire` == "Clientèle") |> ggplot(aes(x=`Month-Year`)) + labs(title="Number of incidents tagged \"Clientèle''") + geom_bar()
+
+# We see cyclical, with peaks in winter months.
+```
+
+## Figure 1
+
+```{r figure-1}
+d |> 
+  group_by(`Month-Year`) |> 
+  summarise(
+    count = n()
+  ) |> 
+  ggplot(aes(`Month-Year`, count)) +
+  labs(title="Number of incidents over time") +
+  geom_line() +
+  scale_y_continuous(expand = c(0, 0), limits = c(0, NA))
+
+d |>
+  filter(`Cause primaire` == "Autres") |> 
+  group_by(`Month-Year`) |> 
+  summarise(
+    count = n()
+  ) |> 
+  ggplot(aes(`Month-Year`, count)) +
+  labs(title="Number of incidents tagged as \"Other'' over time") +
+  geom_line() +
+  scale_y_continuous(expand = c(0, 0), limits = c(0, NA))
+
+plot_data <- bind_rows(
+  d |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "All cases"),
+
+  d |>
+    filter(`Cause primaire` == "Autres") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "Other"),
+  
+  d |>
+    filter(`Cause primaire` == "Clientèle") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "Clientele")
+)
+
+ggplot(plot_data, aes(`Month-Year`, count, color = series, group = series)) +
+  labs(title="Montreal Metro incidents over time", caption="Other and Clientele are the two most common incident causes") +
+  xlab("Time (by Month-Year)") +
+  ylab("Number of cases") +
+  geom_line() +
+  scale_y_continuous(expand = c(0, 0), limits = c(0, NA))
+```
+
+There appears to be a drop, as expected, toward the beginning of 2020 with COVID-19---although Montreal did *not* close their public transit system. Ever since COVID, there has been an overall increase in incidents (still with this cyclical pattern). Inspiring this next figure, the most interesting moment appears in the middle of 2024, when "Other" and "Clientele" issues decrease but there is an overall increase in cases.
+
+## Figure 1 continued
+
+```{r figure-2}
+plot_data <- bind_rows(
+  d |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "All cases"),
+
+  d |>
+    filter(`Cause primaire` == "Autres") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "Other"),
+  
+  d |>
+    filter(`Cause primaire` == "Clientèle") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "Clientele"),
+
+)
+
+plot_data <- plot_data |> filter(grepl("2024", `Month-Year`))
+  
+ggplot(plot_data, aes(`Month-Year`, count, color = series, group = series)) +
+  labs(title="Montreal Metro incidents over time", caption="Other and Clientele are the two most common incident causes") +
+  xlab("Time (by Month-Year)") +
+  ylab("Number of cases") +
+  geom_line() +
+  scale_y_continuous(expand = c(0, 0), limits = c(0, NA))
+
+# Okay, so specifically June to November
+
+plot_data <- d |>
+  filter(between(`Jour calendaire`, as.Date('2024-01-01'), as.Date('2025-02-28')))
+
+plot_data <- bind_rows(
+  plot_data |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "All cases"),
+
+  plot_data |>
+    filter(`Cause primaire` == "Autres") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "Other"),
+  
+  plot_data |>
+    filter(`Cause primaire` == "Clientèle") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "Clientele"),
+  
+  plot_data |>
+    filter(`Cause primaire` == "Équipement et infrastructure") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "Équipement et infrastructure"),
+      
+  plot_data |>
+    filter(`Cause primaire` == "Exploitation trains") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "Exploitation trains"),
+
+  plot_data |>
+    filter(`Cause primaire` == "Matériel roulant") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "Matériel roulant"),
+    
+  plot_data |>
+    filter(`Cause primaire` == "#N/A") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(series = "#N/A")
+)
+
+ggplot(plot_data, aes(`Month-Year`, count, color = series, group = series)) +
+  labs(title="Montreal Metro incidents over time (January 2024 to February 2025)") +
+  xlab("Time (by Month-Year)") +
+  ylab("Number of cases") +
+  geom_line() +
+  scale_y_continuous(expand = c(0, 0), limits = c(0, NA))
+
+```
+
+So it seems like there is a sharp increase in equipment and infrastructure issues as the summer transitioned to fall in 2024. I did a quick Google search to see what happened in 2024 and I unfortunately didn't find much. This spike is definitely unusual as the spike usually happen in January and the winter months.
+
+```{r figure-2}
+d |>
+  filter(between(`Jour calendaire`, as.Date('2024-01-01'), as.Date('2024-11-30')) & `Cause primaire`=="Équipement et infrastructure") |> group_by(`Cause secondaire`) |> tally() |> arrange(desc(n))
+
+d |>
+  filter(between(`Jour calendaire`, as.Date('2024-01-01'), as.Date('2024-11-30')) & `Cause primaire`=="Équipement et infrastructure") |> group_by(`Cause secondaire`, Symptome) |> tally() |> arrange(desc(n))
+```
+
+Upon further investigation, the most common "secondary cause" in the time frame where the difference causes don't match (June 2024 to November 2024), was by far "rolling stock", which, in rail transport, simply means the railway vehicles. Not a great look for a transportation system??
+
+## Figure 2
+
+Now, I'm interested to see where these incidents happen
+
+```{r figure-3-eda}
+d |> group_by(`Code de lieu`) |> tally() |> arrange(desc(n))
+```
+
+Berri-UQAM is one of the busiest and deepest station in the Montreal metro system with three out of the four lines meeting there. Station Montmorency and Côte-Vertu are both terminus for line 2, with no connections happening at those stations.
+
+Now, I want to group these incidents to see what happens most in stations, in between stations, 
+
+```{r figure-3}
+plot_data <- bind_rows(
+  d |>
+    count(`Month-Year`, name = "count") |>
+    mutate(Location = "All locations"),
+  
+    d |>
+    filter(`Code de lieu - cat` == "Station") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(Location = "Station"),
+  
+    d |>
+    filter(`Code de lieu - cat` == "Interstation / connection") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(Location = "Interstation / connection"),  
+    
+    d |>
+    filter(`Code de lieu - cat` == "Rear station") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(Location = "Rear station"),
+  
+    d |>
+    filter(`Code de lieu - cat` == "Garage") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(Location = "Garage"),
+  
+    d |>
+    filter(`Code de lieu - cat` == "Workshop") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(Location = "Workshop"),
+    
+    d |>
+    filter(`Code de lieu - cat` == "Poste / technical equipment") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(Location = "Poste / technical equipment"),  
+  
+    d |>
+    filter(`Code de lieu - cat` == "Center / service") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(Location = "Center / service"),
+  
+    d |>
+    filter(`Code de lieu - cat` == "4-character codes") |>
+    count(`Month-Year`, name = "count") |>
+    mutate(Location = "Four-character codes")
+)
+
+ggplot(plot_data, aes(`Month-Year`, count, color = Location, group = Location)) +
+  labs(title="Montreal Metro incidents by location over time (January 2019 to October 2026)") +
+  xlab("Time (by Month-Year)") +
+  ylab("Number of cases") +
+  geom_line() +
+  scale_y_continuous(expand = c(0, 0), limits = c(0, NA))
+```
+
+Once again, we have an odd spike in the summer/early fall of 2024!
+
+## Figure 3
+
+Now, want to look how long these incidents are, since I realized that the timing was a bit weird.
+
+```{r figure-3}
+ggplot(d, aes(reorder(factor(`Symptome`),-`Length of incident`), `Length of incident`)) +
+  coord_cartesian(ylim = c(0, 1000)) +
+  theme(axis.text.x = element_text(angle=45, vjust=1, hjust=1)) +
+  labs(title="Length of incident by original symptom of incident report") +
+  xlab("Original symptom for incident") + geom_boxplot()
+
+ggplot(d, aes(reorder(factor(`Symptome`),-`Length of incident`), `Length of incident`)) +
+  coord_cartesian(ylim = c(0, 200)) +
+  theme(axis.text.x = element_text(angle=45, vjust=1, hjust=1)) +
+  labs(title="Length of incident by original symptom of incident report") +
+  xlab("Original symptom for incident") +
+  geom_boxplot(outlier.shape=NA)
+```
+
+So there are a lot of outliers. However, once we split the categories up by the primary and secondary causes, there is not as much variation anymore.
 
 ```{r}
+ggplot(d, aes(reorder(factor(`Cause primaire`),-`Length of incident`), `Length of incident`)) +
+  coord_cartesian(ylim = c(0, 200)) +
+  theme(axis.text.x = element_text(angle=45, vjust=1, hjust=1)) +
+  labs(title="Length of incident by primary cause of incident report") +
+  xlab("Primary cause for incident") +
+  geom_boxplot(outlier.shape=NA)
 
+ggplot(d, aes(reorder(factor(`Cause secondaire`),-`Length of incident`), `Length of incident`)) +
+  coord_cartesian(ylim = c(0, 200)) +
+  theme(axis.text.x = element_text(angle=45, vjust=1, hjust=1)) +
+  labs(title="Length of incident by secondary cause of incident report") +
+  xlab("Secondary cause for incident") +
+  geom_boxplot(outlier.shape=NA)
 ```
+
+## Figure 4
+
+Finally, for figure 4
+
+```{r figure-4}
+plot_data <- d |>
+  filter(ligne_cor != "02-avr") |>
+    group_by(ligne_cor) |> 
+  mutate(count_name_occurr = n())
+
+ggplot(plot_data, aes(x=reorder(ligne_cor,-count_name_occurr))) +
+    labs(title="Incidents per metro line") +
+    xlab("Metro line") +
+    theme(axis.text.x = element_text(angle=45, vjust=1, hjust=1)) +
+    geom_bar()
+```
+Ligne 1 has 27 stops, 2 has 31, 5 has 12, and 4 has 3, so the incident numbers kind of follow the number of stations.
+
+Looking a bit closer at the data, "Ligne 1, 2, 4, 5" doesn't refer to a station (there is no station where all 4 stations cross), and these were all about equipment fixes or station operations.
+
+This is where I think future work could happen: figuring out how much is operational/equipment vs how much is disruptions by people using the train. There are a lot of codes and abbreviations that I don't understand so with some technical knowledge, I hope that I could figure out what I can combine and what is suspicious and should be looked into.
