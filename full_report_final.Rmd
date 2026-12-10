@@ -1,0 +1,63 @@
+---
+title: "Full Report Final"
+author: "Camilla Fratta Cruz"
+date: "2026-12-10"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+library(tidyverse)
+library(zoo)
+library(stringr)
+library(imager)
+```
+
+# Intro to the data
+
+The data is a report of all the incidents in the Montreal Metro system from January 2019 to October 2026. Each incident is either a Station or Train incident, where, for Station, incident timing is from beginning to end of the incident while for Train, it's from beginning to end of delay for passengers, if any.
+
+# Figure 1
+
+```{r}
+figure1 <- load.image("~/work/final_project/figures/figure1.png")
+plot(figure1, axes=FALSE)
+```
+
+
+There appears to be a drop, as expected, toward the beginning of 2020 with COVID-19---although Montreal did *not* close their public transit system. Ever since COVID, there has been an overall increase in incidents (still with this cyclical pattern). Inspiring this next figure, the most interesting moment appears in the middle of 2024, when "Other" and "Clientele" issues decrease but there is an overall increase in cases.
+
+```{r}
+figure2 <- load.image("~/work/final_project/figures/figure2_month.png")
+plot(figure2, axes=FALSE)
+```
+
+So it seems like there is a sharp increase in equipment and infrastructure issues as the summer transitioned to fall in 2024. I did a quick Google search to see what happened in 2024 and I unfortunately didn't find much. This spike is definitely unusual as the spike usually happen in January and the winter months.
+
+Upon further investigation, the most common "secondary cause" in the time frame where the difference causes don't match (June 2024 to November 2024), was by far "rolling stock", which, in rail transport, simply means the railway vehicles. Not a great look for a transportation system??
+
+# Figure 3
+
+Now, I'm interested in *where* these incidents happen. The top three stations with the most incidents are Berri-UQAM, Montmorency, and Cote-Vertu. Berri-UQAM is one of the busiest and deepest station in the Montreal metro system with three out of the four lines meeting there. Station Montmorency and Cote-Vertu are both terminus for line 2, with no connections happening at those stations.
+
+But, look
+
+```{r}
+figure3 <- load.image("~/work/final_project/figures/figure3_incidents_location.png")
+plot(figure3, axes=FALSE)
+```
+
+#Figure 4
+
+I also became curious about the specific train lines and tried to see if the number of incidents varied there.
+
+```{r}
+figure4<- load.image("~/work/final_project/figures/figure4_incidents_ligne.png")
+plot(figure4, axes=FALSE)
+```
+
+Ligne 1 has 27 stops, 2 has 31, 5 has 12, and 4 has 3, so the incident numbers kind of follow the number of stations.
+
+Looking a bit closer at the data, "Ligne 1, 2, 4, 5" doesn't refer to a station (there is no station where all 4 stations cross), and these were all about equipment fixes or station operations.
+
+This is where I think future work could happen: figuring out how much is operational/equipment vs how much is disruptions by people using the train. There are a lot of codes and abbreviations that I don't understand so with some technical knowledge, I hope that I could figure out what I can combine and what is suspicious and should be looked into.
